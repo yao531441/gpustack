@@ -301,9 +301,17 @@ class Worker:
         inference_backend_manager = InferenceBackendManager(self._clientset)
         # Start InferenceBackend listener to cache backend data
         self._create_async_task(inference_backend_manager.start_listener())
-        # Trigger cache refresh
-        registration.determine_default_registry(
-            self._config.system_default_container_registry
+        # Trigger cache refresh. This probes Docker Hub and quay.io with blocking
+        # requests, which on a host without direct internet access (a proxy-only
+        # network, a Kubernetes pod with no proxy environment) takes tens of
+        # seconds to give up. Run on the event loop it would delay serving the
+        # worker API past the liveness probe's budget, so the pod would be killed
+        # before it ever listened. Nothing here needs the result now: it only
+        # warms the cache for later callers.
+        asyncio.get_running_loop().run_in_executor(
+            None,
+            registration.determine_default_registry,
+            self._config.system_default_container_registry,
         )
 
         self._serve_manager._inference_backend_manager = inference_backend_manager
