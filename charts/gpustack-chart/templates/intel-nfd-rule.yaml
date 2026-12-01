@@ -1,0 +1,35 @@
+{{- if .Values.worker.enabled }}
+{{- $vendors := include "gpustack.sortedVendors" . | fromJsonArray }}
+{{- if and (has "intel" $vendors) (not .Values.worker.intel.nodeSelector) }}
+{{- /*
+  NFD's default pci-8086.present label matches every Intel PCI device in the
+  whitelisted classes (including 02xx Intel Ethernet NICs on CPU and NVIDIA
+  nodes). Restrict Intel worker scheduling to Intel display/GPU PCI classes
+  (0300 VGA, 0380 Display) via an NFD NodeFeatureRule that publishes
+  feature.node.kubernetes.io/pci-03_8086.present=true.
+*/}}
+apiVersion: nfd.k8s-sigs.io/v1alpha1
+kind: NodeFeatureRule
+metadata:
+  name: {{ .Release.Name }}-intel-gpu
+  labels:
+{{ include "chart_labels" . | indent 4 }}
+spec:
+  rules:
+    - name: intel-gpu
+      labels:
+        pci-03_8086.present: "true"
+      matchFeatures:
+        - feature: pci.device
+          matchExpressions:
+            vendor:
+              op: In
+              value:
+                - "8086"
+            class:
+              op: In
+              value:
+                - "0300"
+                - "0380"
+{{- end }}
+{{- end }}
