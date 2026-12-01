@@ -43,6 +43,7 @@ GPUStack supports a variety of General-Purpose Accelerators as inference backend
 - [x] Iluvatar GPU (Experimental)
 - [x] Cambricon MLU (Experimental)
 - [x] T-Head PPU (Experimental)
+- [x] Intel GPU (Experimental)
 
 Ensure all required drivers and toolkits are installed before running GPUStack.
 
@@ -275,6 +276,52 @@ sudo ppu-smi
 - [x] Custom
 
 ## Networking Requirements
+
+### Intel GPU
+
+Verified on Intel Arc Pro B60 (Battlemage) with Docker and Kubernetes deployments.
+
+#### Requirements
+
+- An [Intel GPU kernel driver](https://dgpu-docs.intel.com/driver/installation.html) (`i915` or `xe`) that exposes `/dev/dri/card*` and `/dev/dri/renderD*`.
+- **Docker**: Docker with [CDI](https://docs.docker.com/reference/cli/dockerd/#enable-cdi-devices) enabled (`"features": {"cdi": true}` in `/etc/docker/daemon.json` on Docker < 28). Intel does not provide a container runtime, so devices are injected through CDI (`intel.com/gpu`). Pass `-e GPUSTACK_RUNTIME_DOCKER_RESOURCE_INJECTION_POLICY=CDI` and bind-mount the CDI spec directory into the worker container (default `/var/run/cdi:/var/run/cdi`). If another CDI generator (such as Intel's `intel-cdi-specs-generator` or the Intel GPU resource driver) also writes to `/var/run/cdi`, set `GPUSTACK_RUNTIME_DEPLOY_CDI_SPECS_DIRECTORY` to a dedicated directory configured in Docker's `cdi-spec-dirs` and bind-mount that directory instead, so the generators do not overwrite each other's files.
+- **Kubernetes**: No container `RuntimeClass` is required. The Helm chart runs the Intel worker with `GPUSTACK_RUNTIME_KUBERNETES_RESOURCE_INJECTION_POLICY=Env` (model Pods run privileged and select cards with `ZE_AFFINITY_MASK` and `ZE_ENABLE_PCI_ID_DEVICE_ORDER=1`), and schedules workers onto Intel GPU nodes via a class-scoped NFD `NodeFeatureRule` (`feature.node.kubernetes.io/pci-03_8086.present=true`). Clusters that already publish Intel's own NFD labels (for example `intel.feature.node.kubernetes.io/gpu=true`) can pin the worker with `worker.intel.nodeSelector`.
+
+The Level Zero loader and the Intel GPU user-mode driver are bundled in the GPUStack worker image, so no user-space driver is needed on the host for device detection. Inference backend images carry their own copy.
+
+Run the following commands to verify:
+
+```bash
+ls /dev/dri/by-path
+ls /dev/dri/card* /dev/dri/renderD*
+```
+
+!!! note "Running the worker without `--privileged`"
+
+    Pass the devices through CDI and also mount `/dev/dri/by-path` and add the `PERFMON` capability, so that the worker reports the correct PCI address and engine utilization:
+
+    ```bash
+    docker run ... \
+        --device intel.com/gpu=all \
+        -v /dev/dri/by-path:/dev/dri/by-path:ro \
+        --cap-add PERFMON \
+        ...
+    ```
+
+    Without `/dev/dri/by-path` the PCI address is reported as `0000:00:00.0` and the detector falls back to the device UUID; without `PERFMON` the utilization stays at zero. Do not combine `--privileged` with CDI injection, as it turns the `by-path` entries into device nodes, which breaks the PCI address lookup.
+
+!!! note "Worker running with the host network"
+
+    When the worker container uses `--network host`, its hostname equals the host's, so the runtime cannot identify its own container and does not mount the model directory into inference containers. Set `GPUSTACK_RUNTIME_DEPLOY_MIRRORED_NAME` to the worker container's name.
+
+!!! note "Mounting the host Level Zero libraries instead"
+
+    The Python binding (`pyzes`) loads the loader from the fixed path `/usr/lib/x86_64-linux-gnu/libze_loader.so.1`, and `LD_LIBRARY_PATH` does not affect it. If you replace the bundled libraries by mounting the host's, mount `libze_loader.so.1` onto exactly that path. The driver library (`libze_intel_gpu`) can be found through `LD_LIBRARY_PATH`. Distribution packages that are too old (for example Ubuntu 24.04's `libze-intel-gpu1` 23.43) cannot initialize Battlemage GPUs; use packages from Intel's [compute-runtime](https://github.com/intel/compute-runtime/releases) releases.
+
+#### Supported Inference Backends
+
+- [x] [vLLM](https://github.com/vllm-project/vllm) (requires a custom image; no built-in runner image yet)
+- [x] Custom
 
 ### Connectivity Requirements
 
