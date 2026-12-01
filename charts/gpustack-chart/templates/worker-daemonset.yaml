@@ -31,7 +31,18 @@ one's pods and reschedule a whole runtime for a nodeSelector change.
 {{- range $vendor := $vendors }}
   {{- $pciId := index $pciIds $vendor }}
   {{- $vendorSel := dict }}
-  {{- if $pciId }}
+  {{- if eq $vendor "intel" }}
+    {{- /*
+      Intel's PCI vendor ID (8086) also matches Intel NICs (class 02xx) under
+      NFD's default pci-<vendor>.present label, so default to the class-scoped
+      label published by intel-nfd-rule.yaml unless overridden.
+    */}}
+    {{- if $.Values.worker.intel.nodeSelector }}
+      {{- $vendorSel = $.Values.worker.intel.nodeSelector }}
+    {{- else }}
+      {{- $vendorSel = dict "feature.node.kubernetes.io/pci-03_8086.present" "true" }}
+    {{- end }}
+  {{- else if $pciId }}
     {{- $pciLabel := printf "feature.node.kubernetes.io/pci-%s.present" $pciId }}
     {{- $vendorSel = dict $pciLabel "true" }}
   {{- end }}
@@ -116,6 +127,16 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.hostIP
+            {{- if eq $w.runtime "intel" }}
+            {{- /*
+              Intel has no container toolkit that enforces a device list, so model Pods are
+              privileged and select cards with ZE_AFFINITY_MASK (the runtime's Env policy).
+            */}}
+            - name: GPUSTACK_RUNTIME_DETECT
+              value: Intel
+            - name: GPUSTACK_RUNTIME_KUBERNETES_RESOURCE_INJECTION_POLICY
+              value: Env
+            {{- end }}
             {{- if eq $w.runtime "hygon" }}
             - name: ROCM_PATH
               value: /opt/dtk
